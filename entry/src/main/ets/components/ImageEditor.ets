@@ -58,7 +58,8 @@ export struct ImageEditor {
     return Math.max(8, Math.floor(this.brushSize / 2.5));
   }
 
-  async loadImage() {
+  async loadImage(): Promise<void> {
+    let pm: image.PixelMap | null = null;
     try {
       this.editorReady = false;
       this.errorMsg = '';
@@ -66,16 +67,22 @@ export struct ImageEditor {
       this.currentStroke = null;
       this.undoCount = 0;
 
-      const srcFile = fileIo.openSync(this.imageUri, fileIo.OpenMode.READ_ONLY);
-      const imageSource = image.createImageSource(srcFile.fd);
-      const decodingOptions: image.DecodingOptions = {
-        editable: true,
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888
-      };
-      const pm = await imageSource.createPixelMap(decodingOptions);
-      fileIo.closeSync(srcFile);
+      const srcFile: fileIo.File = await fileIo.open(this.imageUri, fileIo.OpenMode.READ_ONLY);
+      try {
+        const imageSource: image.ImageSource = image.createImageSource(srcFile.fd);
+        try {
+          const decodingOptions: image.DecodingOptions = {
+            editable: true,
+            desiredPixelFormat: image.PixelMapFormat.RGBA_8888
+          };
+          pm = await imageSource.createPixelMap(decodingOptions);
+        } finally {
+          await imageSource.release();
+        }
+      } finally {
+        await fileIo.close(srcFile);
+      }
 
-      this.pixelMap = pm;
       const imgInfo = pm.getImageInfoSync();
       const imgW = imgInfo.size.width;
       const imgH = imgInfo.size.height;
@@ -85,11 +92,17 @@ export struct ImageEditor {
       this.originalBuffer = buffer;
 
       this.computeLayout(imgW, imgH);
+      this.pixelMap = pm;
+      pm = null;
       this.redrawCanvas();
       this.editorReady = true;
     } catch (e) {
       this.errorMsg = '图片加载失败: ' + (e instanceof Error ? e.message : String(e));
       hilog.error(0xF000, 'ImageEditor', 'loadImage failed: ' + (e instanceof Error ? e.stack : String(e)));
+    } finally {
+      if (pm !== null) {
+        await pm.release();
+      }
     }
   }
 
